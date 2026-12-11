@@ -9,7 +9,7 @@
 </head>
 <body>
   <div class="app">
-    <!-- ===== Top Navigation & Preset Bar ===== -->
+    <!-- ===== Top Navigation, Mode Tabs & Subbar ===== -->
     <header class="topbar">
       <div class="topbar-main">
         <div class="brand">
@@ -18,6 +18,16 @@
             <strong>REDUCE · 归式</strong>
             <span>Compiler Edition · Rust/WASM</span>
           </div>
+        </div>
+
+        <div class="mode-tabs" role="tablist" aria-label="工作模式切换">
+          <button id="tabCampaign" type="button" class="mode-tab active" data-mode="campaign" role="tab" aria-selected="true" title="12 关零门槛交互式编译器闯关教程">
+            <span>🎯 闯关教程</span>
+            <span id="campaignProgressPill" class="tab-progress">0/12</span>
+          </button>
+          <button id="tabSandbox" type="button" class="mode-tab" data-mode="sandbox" role="tab" aria-selected="false" title="自由编写规则与表达式的编译器沙盒">
+            <span>🧪 自由沙盒</span>
+          </button>
         </div>
 
         <div class="topbar-status">
@@ -32,24 +42,33 @@
         <div class="topbar-actions">
           <button id="btnRun" class="btn btn-primary" type="button" title="运行 REDUCE 编译器管道 (Ctrl+Enter)">
             <svg class="ico" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2.8v10.4L13 8 4 2.8z"/></svg>
-            <span>运行编译</span>
+            <span id="labelRunBtn">运行测试</span>
             <kbd>Ctrl+↵</kbd>
           </button>
           <button id="btnPlayTop" class="btn btn-cyan" type="button" title="播放/暂停 AST 演进动画 (Space)">
             <svg id="icoPlayTop" class="ico" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M3.5 2.5v11l5-5.5-5-5.5zm6.5 0v11h2.5v-11H10z"/></svg>
             <span id="labelPlayTop">演进播放</span>
           </button>
-          <button id="btnReset" class="btn btn-ghost" type="button" title="恢复当前范例的默认规则与表达式">
+          <button id="btnReset" class="btn btn-ghost" type="button" title="重置当前关卡或范例代码">
             <span>↺ 重置</span>
           </button>
         </div>
       </div>
 
-      <div class="topbar-presets">
-        <div class="preset-group">
+      <!-- Unified Subbar: Campaign Level Bar OR Sandbox Preset Bar + Arena Meta -->
+      <div class="topbar-presets topbar-subbar">
+        <div id="campaignSubbar" class="campaign-nav-group">
+          <button id="btnPrevLevel" type="button" class="sub-nav-btn" title="上一关">‹ 上一关</button>
+          <div id="levelStrip" class="level-strip" role="tablist" aria-label="12 关闯关导航"></div>
+          <button id="btnNextLevel" type="button" class="sub-nav-btn" title="下一关">下一关 ›</button>
+          <button id="btnOpenLevelDrawer" type="button" class="sub-nav-btn sub-drawer-btn" title="打开全部 4 章 12 关目录">☰ 关卡目录</button>
+        </div>
+
+        <div id="sandboxSubbar" class="preset-group" hidden>
           <span class="strip-kicker">EXAMPLES</span>
           <div id="presetStrip" class="preset-strip" role="tablist" aria-label="内置范例"></div>
         </div>
+
         <div id="arenaMeta" class="arena-meta" aria-live="polite">
           <span class="meta-chip" id="metaSteps">步骤 <strong>—</strong></span>
           <span class="meta-chip" id="metaNodes">Arena <strong>—</strong></span>
@@ -60,14 +79,66 @@
 
     <!-- ===== Main Split Workspace ===== -->
     <main class="workspace">
-      <!-- ===== Left Pane: Code Studio ===== -->
+      <!-- ===== Left Pane: Tutorial Mission + Code Studio ===== -->
       <section class="pane-left" aria-label="代码工作台">
+        <!-- Campaign Tutorial & Mission Card (Visible in Campaign Mode) -->
+        <div id="missionCard" class="card mission-card">
+          <div class="card-header mission-header">
+            <div class="card-title-group mission-title-group">
+              <span id="missionChapter" class="card-kicker mission-ch-pill">第一章</span>
+              <strong id="missionTitle" class="mission-title">L1 · 第一条降级规则</strong>
+              <span id="missionEn" class="card-sub mission-en">First Lowering</span>
+            </div>
+            <div class="mission-head-right">
+              <span id="missionClearedBadge" class="mission-cleared-badge" hidden>✓ 已通关</span>
+              <span id="missionParPill" class="mini-pill par-pill" title="参考最优规则数">目标 ≤1 规则</span>
+              <button id="btnToggleTutorial" type="button" class="tiny-btn tutorial-toggle-btn" aria-expanded="true" title="收起或展开本关新语法与任务说明">收起教程 ▴</button>
+            </div>
+          </div>
+
+          <div id="missionBody" class="mission-body">
+            <!-- Glowing ✨ 本关新语法 Card -->
+            <div id="syntaxSpotlight" class="syntax-spotlight">
+              <div class="syn-head">
+                <span class="syn-kicker">✨ 本关新语法</span>
+                <code id="syntaxSym" class="syn-sym-pill"></code>
+                <span id="syntaxTitle" class="syn-title"></span>
+              </div>
+              <div id="syntaxDesc" class="syn-desc"></div>
+              <div class="syn-example">
+                <code id="syntaxExIn" class="syn-ex-in"></code>
+                <span class="syn-arrow" aria-hidden="true">→</span>
+                <code id="syntaxExOut" class="syn-ex-out"></code>
+              </div>
+              <div id="syntaxNote" class="syn-note" hidden></div>
+            </div>
+
+            <!-- Mission Goal -->
+            <div class="mission-goal">
+              <span class="goal-kicker">🎯 本关目标</span>
+              <span id="missionGoal" class="goal-text"></span>
+            </div>
+
+            <!-- Progressive Hints Accordion -->
+            <div id="hintList" class="hint-list" hidden></div>
+          </div>
+
+          <!-- Pinned Compact Actions Footer (always visible when expanded) -->
+          <div id="missionFooter" class="mission-footer">
+            <div class="mission-actions">
+              <button id="btnRevealHint" type="button" class="m-act-btn m-act-hint" title="点击逐条解锁本关提示">💡 提示 (0/3)</button>
+              <button id="btnResetLevel" type="button" class="m-act-btn" title="恢复本关初始模板代码">↺ 重置代码</button>
+              <button id="btnShowSolution" type="button" class="m-act-btn m-act-sol" title="填入参考答案并立即运行，观察完整 AST 演化">🔑 参考答案</button>
+            </div>
+          </div>
+        </div>
+
         <!-- Rules Editor -->
         <div class="card editor-card">
           <div class="card-header">
             <div class="card-title-group">
               <span class="card-kicker">RULES</span>
-              <strong id="rulesFilename">01_overloaded_add.rd</strong>
+              <strong id="rulesFilename">level_01.rd</strong>
             </div>
             <span id="ruleStatsPill" class="mini-pill">0 行</span>
           </div>
@@ -104,8 +175,8 @@
           <div id="diagBanner" class="diag-banner" role="alert" hidden></div>
         </div>
 
-        <!-- Target Expression Editor -->
-        <div class="card expr-card">
+        <!-- Target Expression Editor (Visible in Sandbox Mode Only) -->
+        <div id="exprCard" class="card expr-card" hidden>
           <div class="card-header">
             <div class="card-title-group">
               <span class="card-kicker cyan">EXPR</span>
@@ -139,7 +210,7 @@
         </div>
       </section>
 
-      <!-- ===== Right Pane: AST Evolution Theatre ===== -->
+      <!-- ===== Right Pane: Pipeline, Testcases & AST Evolution Theatre ===== -->
       <section class="pane-right" aria-label="AST 演化剧场">
         <!-- Pass Pipeline Bar + IR VM Result Banner -->
         <div class="card pipeline-card">
@@ -157,6 +228,30 @@
               <code id="vmValueText">—</code>
               <span id="vmTypeTag" class="type-pill" hidden></span>
             </div>
+          </div>
+        </div>
+
+        <!-- Campaign Multi-Testcase Verification Bar & Victory Banner -->
+        <div id="testsCard" class="card tests-card">
+          <div class="tests-top-row">
+            <span class="strip-kicker cyan">TESTS</span>
+            <span id="testsSummaryPill" class="tests-summary-pill">0/0</span>
+            <div id="testCaseStrip" class="tc-strip" role="tablist" aria-label="关卡测试用例"></div>
+          </div>
+
+          <div id="testDetailRow" class="test-detail-row" hidden>
+            <span id="testDetailBadge" class="tc-detail-badge"></span>
+            <code id="activeTestExpr" class="active-test-expr" title=""></code>
+            <span id="testDetailReason" class="tc-detail-reason"></span>
+          </div>
+
+          <div id="victoryBanner" class="victory-banner" hidden aria-live="polite">
+            <div class="victory-left">
+              <span class="victory-icon" aria-hidden="true">🎉</span>
+              <span id="victoryText" class="victory-text">本关通过！</span>
+              <span id="victoryParTag" class="victory-par-tag" hidden></span>
+            </div>
+            <button id="btnVictoryNext" type="button" class="btn btn-emerald victory-next-btn">下一关 →</button>
           </div>
         </div>
 
@@ -227,6 +322,21 @@
         </div>
       </section>
     </main>
+
+    <!-- ===== Level Directory Modal Drawer ===== -->
+    <div id="levelDrawerBackdrop" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="drawerTitle" hidden>
+      <div class="modal drawer-modal">
+        <div class="modal-header">
+          <div class="drawer-head-left">
+            <span class="card-kicker">CAMPAIGN</span>
+            <h2 id="drawerTitle">REDUCE 闯关目录</h2>
+            <span id="drawerProgressPill" class="drawer-progress-pill">已通关 0 / 12</span>
+          </div>
+          <button id="btnCloseLevelDrawer" type="button" class="tiny-btn modal-close-btn" aria-label="关闭关卡目录">✕ 关闭</button>
+        </div>
+        <div id="levelDrawerBody" class="modal-body drawer-body"></div>
+      </div>
+    </div>
   </div>
 
   <script type="module" src="./app.js"></script>

@@ -1,7 +1,11 @@
 // ============================================================================
 // REDUCE · 归式 — Compiler Edition Web Playground
-// Rust/WASM Bridge, Syntax Studio, Pass Pipeline & Interactive AST Theatre
+// Campaign 12-Level Tutorial, Rust/WASM Bridge, Syntax Studio & AST Theatre
 // ============================================================================
+
+import { CAMPAIGN_LEVELS } from './levels.js';
+
+const CAMPAIGN_STORAGE_KEY = 'reduce_campaign_v1';
 
 const PRESETS = [
   {
@@ -269,8 +273,52 @@ lower_cond = reduce cond_if(c, t, f) (
 ];
 
 // ============================================================================
+// Campaign Persistence (localStorage: reduce_campaign_v1)
+// ============================================================================
+
+function loadCampaignSave() {
+  const defaultId = CAMPAIGN_LEVELS[0]?.id ?? 1;
+  try {
+    const raw = localStorage.getItem(CAMPAIGN_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        return {
+          currentLevelId: Number(parsed.currentLevelId) || defaultId,
+          collapsedTutorial: Boolean(parsed.collapsedTutorial),
+          cleared: parsed.cleared && typeof parsed.cleared === 'object' ? parsed.cleared : {},
+          code: parsed.code && typeof parsed.code === 'object' ? parsed.code : {},
+        };
+      }
+    }
+  } catch {
+    // Ignore private-mode or quota storage errors
+  }
+  return {
+    currentLevelId: defaultId,
+    collapsedTutorial: false,
+    cleared: {},
+    code: {},
+  };
+}
+
+function persistCampaignSave() {
+  try {
+    localStorage.setItem(CAMPAIGN_STORAGE_KEY, JSON.stringify(state.save));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+// ============================================================================
 // Application State
 // ============================================================================
+
+const initialSave = loadCampaignSave();
+const initialLevelIdx = Math.max(
+  0,
+  CAMPAIGN_LEVELS.findIndex((lvl) => lvl.id === initialSave.currentLevelId)
+);
 
 const state = {
   wasm: null,
@@ -278,7 +326,22 @@ const state = {
   wasmVersion: 'v0.1.0',
   wasmError: null,
 
+  // Mode: 'campaign' (DEFAULT) | 'sandbox'
+  mode: 'campaign',
+  save: initialSave,
+
+  // Campaign state
+  levelIdx: initialLevelIdx,
+  hintsRevealed: 0,
+  testResults: [], // [{ test, report, eval: { pass, reason } }]
+  activeTestIdx: 0,
+  campaignRunSummary: null, // { allPass, passCount, totalCount, totalUs, ruleCount, primarySteps }
+
+  // Sandbox state
   presetId: PRESETS[0].id,
+  sandboxDraft: null, // { rules, expr } preserved across mode switches
+
+  // Active RunReport (in Campaign Mode = active testcase's report; in Sandbox = custom expr report)
   report: null,
 
   // Selection:
@@ -299,21 +362,60 @@ const state = {
 // ============================================================================
 
 const dom = {
+  // Mode tabs
+  tabCampaign: document.getElementById('tabCampaign'),
+  tabSandbox: document.getElementById('tabSandbox'),
+  campaignProgressPill: document.getElementById('campaignProgressPill'),
+
+  // WASM status & top actions
   wasmPill: document.getElementById('wasmPill'),
   wasmStatusText: document.getElementById('wasmStatusText'),
   wasmTiming: document.getElementById('wasmTiming'),
   btnRetryWasm: document.getElementById('btnRetryWasm'),
 
   btnRun: document.getElementById('btnRun'),
+  labelRunBtn: document.getElementById('labelRunBtn'),
   btnPlayTop: document.getElementById('btnPlayTop'),
   labelPlayTop: document.getElementById('labelPlayTop'),
   btnReset: document.getElementById('btnReset'),
 
+  // Subbar (Campaign vs Sandbox + Shared Arena Meta)
+  campaignSubbar: document.getElementById('campaignSubbar'),
+  btnPrevLevel: document.getElementById('btnPrevLevel'),
+  levelStrip: document.getElementById('levelStrip'),
+  btnNextLevel: document.getElementById('btnNextLevel'),
+  btnOpenLevelDrawer: document.getElementById('btnOpenLevelDrawer'),
+
+  sandboxSubbar: document.getElementById('sandboxSubbar'),
   presetStrip: document.getElementById('presetStrip'),
   metaSteps: document.getElementById('metaSteps'),
   metaNodes: document.getElementById('metaNodes'),
   metaTotalTime: document.getElementById('metaTotalTime'),
 
+  // Campaign Mission & Tutorial Card
+  missionCard: document.getElementById('missionCard'),
+  missionChapter: document.getElementById('missionChapter'),
+  missionTitle: document.getElementById('missionTitle'),
+  missionEn: document.getElementById('missionEn'),
+  missionClearedBadge: document.getElementById('missionClearedBadge'),
+  missionParPill: document.getElementById('missionParPill'),
+  btnToggleTutorial: document.getElementById('btnToggleTutorial'),
+  missionBody: document.getElementById('missionBody'),
+  missionFooter: document.getElementById('missionFooter'),
+  syntaxSpotlight: document.getElementById('syntaxSpotlight'),
+  syntaxSym: document.getElementById('syntaxSym'),
+  syntaxTitle: document.getElementById('syntaxTitle'),
+  syntaxDesc: document.getElementById('syntaxDesc'),
+  syntaxExIn: document.getElementById('syntaxExIn'),
+  syntaxExOut: document.getElementById('syntaxExOut'),
+  syntaxNote: document.getElementById('syntaxNote'),
+  missionGoal: document.getElementById('missionGoal'),
+  btnRevealHint: document.getElementById('btnRevealHint'),
+  btnResetLevel: document.getElementById('btnResetLevel'),
+  btnShowSolution: document.getElementById('btnShowSolution'),
+  hintList: document.getElementById('hintList'),
+
+  // Rules Editor
   rulesFilename: document.getElementById('rulesFilename'),
   ruleStatsPill: document.getElementById('ruleStatsPill'),
   snippetChips: document.getElementById('snippetChips'),
@@ -322,17 +424,34 @@ const dom = {
   rulesInput: document.getElementById('rulesInput'),
   diagBanner: document.getElementById('diagBanner'),
 
+  // Sandbox Target Expression Card
+  exprCard: document.getElementById('exprCard'),
   presetDesc: document.getElementById('presetDesc'),
   maxStepsInput: document.getElementById('maxStepsInput'),
   sampleChips: document.getElementById('sampleChips'),
   exprInput: document.getElementById('exprInput'),
 
+  // Pipeline & VM Banner
   pipelineStages: document.getElementById('pipelineStages'),
   vmResultBanner: document.getElementById('vmResultBanner'),
   vmStatusTag: document.getElementById('vmStatusTag'),
   vmValueText: document.getElementById('vmValueText'),
   vmTypeTag: document.getElementById('vmTypeTag'),
 
+  // Campaign Testcase Bar & Victory Banner
+  testsCard: document.getElementById('testsCard'),
+  testsSummaryPill: document.getElementById('testsSummaryPill'),
+  testCaseStrip: document.getElementById('testCaseStrip'),
+  activeTestExpr: document.getElementById('activeTestExpr'),
+  testDetailRow: document.getElementById('testDetailRow'),
+  testDetailBadge: document.getElementById('testDetailBadge'),
+  testDetailReason: document.getElementById('testDetailReason'),
+  victoryBanner: document.getElementById('victoryBanner'),
+  victoryText: document.getElementById('victoryText'),
+  victoryParTag: document.getElementById('victoryParTag'),
+  btnVictoryNext: document.getElementById('btnVictoryNext'),
+
+  // Stage & Microscope
   stageFocusBadge: document.getElementById('stageFocusBadge'),
   stageStepCaption: document.getElementById('stageStepCaption'),
   astLayoutSwitch: document.getElementById('astLayoutSwitch'),
@@ -342,6 +461,7 @@ const dom = {
   microscopeBar: document.getElementById('microscopeBar'),
   stageViewport: document.getElementById('stageViewport'),
 
+  // Timeline
   btnFirst: document.getElementById('btnFirst'),
   btnPrev: document.getElementById('btnPrev'),
   btnPlayBottom: document.getElementById('btnPlayBottom'),
@@ -349,6 +469,12 @@ const dom = {
   btnLast: document.getElementById('btnLast'),
   stepCounter: document.getElementById('stepCounter'),
   timelineTrack: document.getElementById('timelineTrack'),
+
+  // Level Directory Drawer Modal
+  levelDrawerBackdrop: document.getElementById('levelDrawerBackdrop'),
+  drawerProgressPill: document.getElementById('drawerProgressPill'),
+  btnCloseLevelDrawer: document.getElementById('btnCloseLevelDrawer'),
+  levelDrawerBody: document.getElementById('levelDrawerBody'),
 };
 
 // ============================================================================
@@ -362,6 +488,11 @@ function escapeHtml(str) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+function formatInlineCode(str) {
+  const escaped = escapeHtml(str ?? '');
+  return escaped.replace(/`([^`]+)`/g, '<code class="inline-code">$1</code>');
 }
 
 function formatUs(us) {
@@ -418,6 +549,67 @@ function nodeKindClass(kind) {
 function truncateText(text, maxLen = 34) {
   const s = String(text ?? '');
   return s.length > maxLen ? `${s.slice(0, maxLen - 1)}…` : s;
+}
+
+function countReduceRules(code) {
+  const lines = String(code ?? '').split('\n');
+  let count = 0;
+  for (const rawLine of lines) {
+    const commentIdx = rawLine.indexOf('//');
+    const clean = commentIdx >= 0 ? rawLine.slice(0, commentIdx) : rawLine;
+    // Match `reduce` declarations (excluding `reduce!`)
+    const matches = clean.match(/(?<![A-Za-z0-9_])reduce(?![A-Za-z0-9_!])/g);
+    if (matches) count += matches.length;
+  }
+  return count;
+}
+
+function formatLevelFilename(level) {
+  if (!level) return 'level_01.rd';
+  const num = String(level.id).padStart(2, '0');
+  const slug = String(level.en || 'level')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return `L${num}_${slug || 'campaign'}.rd`;
+}
+
+function shortChapterTag(chapterStr) {
+  const s = String(chapterStr || '').trim();
+  const idx = s.indexOf('·');
+  return idx > 0 ? s.slice(0, idx).trim() : s;
+}
+
+function getCurrentLevel() {
+  return CAMPAIGN_LEVELS[state.levelIdx] || CAMPAIGN_LEVELS[0];
+}
+
+function getClearedCount() {
+  return CAMPAIGN_LEVELS.reduce((acc, lvl) => acc + (state.save.cleared[lvl.id] ? 1 : 0), 0);
+}
+
+function pickDefaultSelection(report, activeTest = null) {
+  if (!report) return null;
+  const trace = Array.isArray(report.trace) ? report.trace : [];
+  if (trace.length > 0) {
+    if (activeTest?.expectBindingKind === 'injected') {
+      const idx = trace.findIndex(
+        (step) => Array.isArray(step.bindings) && step.bindings.some((b) => b.injected === true)
+      );
+      if (idx !== -1) return { kind: 'step', index: idx };
+    } else if (activeTest?.expectBindingKind === 'lazy') {
+      const idx = trace.findIndex(
+        (step) => Array.isArray(step.bindings) && step.bindings.some((b) => b.lazy === true)
+      );
+      if (idx !== -1) return { kind: 'step', index: idx };
+    }
+    return { kind: 'step', index: 0 };
+  }
+  if (report.final_ast) return { kind: 'final' };
+  if (Array.isArray(report.passes) && report.passes.length > 0) {
+    return { kind: 'pass', passIndex: report.passes.length - 1 };
+  }
+  return null;
 }
 
 // ============================================================================
@@ -717,39 +909,12 @@ function renderWasmStatus() {
   }
 }
 
-function runCompilation() {
-  stopPlayback();
-
-  if (state.wasmStatus !== 'ready' || !state.wasm) {
-    state.report = null;
-    state.selection = null;
-    renderAll();
-    return;
-  }
-
-  const rulesSrc = dom.rulesInput.value;
-  const exprSrc = dom.exprInput.value;
-  const maxStepsRaw = parseInt(dom.maxStepsInput.value, 10);
-  const maxSteps = Number.isFinite(maxStepsRaw) && maxStepsRaw > 0 ? maxStepsRaw : 512;
-
+function invokeWasmRun(rulesSrc, exprSrc, maxSteps) {
   try {
     const raw = state.wasm.run_reduce(rulesSrc, exprSrc, maxSteps);
-    const report = typeof raw === 'string' ? JSON.parse(raw) : raw;
-    state.report = report;
-    state.collapsedNodes.clear();
-
-    const traceLen = Array.isArray(report.trace) ? report.trace.length : 0;
-    if (traceLen > 0) {
-      state.selection = { kind: 'step', index: 0 };
-    } else if (report.final_ast) {
-      state.selection = { kind: 'final' };
-    } else if (Array.isArray(report.passes) && report.passes.length > 0) {
-      state.selection = { kind: 'pass', passIndex: report.passes.length - 1 };
-    } else {
-      state.selection = null;
-    }
+    return typeof raw === 'string' ? JSON.parse(raw) : raw;
   } catch (err) {
-    state.report = {
+    return {
       ok: false,
       status: 'error',
       errors: [
@@ -768,11 +933,619 @@ function runCompilation() {
       rule_hits: {},
       stats: { total_steps: 0, arena_nodes: 0, parse_us: 0, rewrite_us: 0, vm_us: 0, total_us: 0 },
     };
+  }
+}
+
+// ============================================================================
+// Campaign Testcase Evaluator & Multi-Testcase Runner
+// ============================================================================
+
+function evaluateTestCase(report, tc) {
+  if (!report) {
+    return { pass: false, reason: '尚未运行测试' };
+  }
+
+  if (report.ok !== true) {
+    const firstErr = Array.isArray(report.errors) ? report.errors[0] : null;
+    if (firstErr) {
+      const loc = firstErr.line ? ` L${firstErr.line}` : '';
+      return {
+        pass: false,
+        reason: `编译错误 (${firstErr.stage || 'error'}${loc}): ${firstErr.message || '语法或规约错误'}`,
+      };
+    }
+    return { pass: false, reason: `编译未通过 (${report.status || 'error'})` };
+  }
+
+  if (!report.ir_result || report.ir_result.ok !== true) {
+    const vmErr = report.ir_result?.error || 'IR 虚拟机无法求值（可能存在未降级的自定义节点）';
+    return { pass: false, reason: `IR 求值失败：${vmErr}` };
+  }
+
+  const actualVal = String(report.ir_result.value ?? '');
+  const actualType = String(report.ir_result.type_tag ?? '');
+  const expVal = tc.expectValue !== undefined && tc.expectValue !== null ? String(tc.expectValue) : null;
+  const expType = tc.expectType ? String(tc.expectType) : null;
+
+  if ((expVal !== null && actualVal !== expVal) || (expType && actualType !== expType)) {
+    const expStr = expType ? `${expVal ?? '*'} : ${expType}` : String(expVal ?? '');
+    const actStr = actualType ? `${actualVal} : ${actualType}` : actualVal;
+    return { pass: false, reason: `期望 ${expStr}，实际 ${actStr}` };
+  }
+
+  const finalPretty = String(report.final_pretty ?? '');
+
+  if (tc.expectIrContains) {
+    const needles = Array.isArray(tc.expectIrContains) ? tc.expectIrContains : [tc.expectIrContains];
+    for (const needle of needles) {
+      if (needle && !finalPretty.includes(needle)) {
+        return {
+          pass: false,
+          reason: `目标 IR 缺少预期节点 ${needle}（当前：${truncateText(finalPretty, 44)}）`,
+        };
+      }
+    }
+  }
+
+  if (tc.expectIrNotContains) {
+    const forbidden = Array.isArray(tc.expectIrNotContains) ? tc.expectIrNotContains : [tc.expectIrNotContains];
+    for (const item of forbidden) {
+      if (item && finalPretty.includes(item)) {
+        return { pass: false, reason: `IR 仍包含未降级的 ${item}` };
+      }
+    }
+  }
+
+  if (tc.expectBindingKind === 'injected') {
+    const hasInjected = (report.trace || []).some(
+      (step) => Array.isArray(step.bindings) && step.bindings.some((b) => b.injected === true)
+    );
+    if (!hasInjected) {
+      return { pass: false, reason: '未检测到后置上下文注入绑定 ($t0 / $t1)' };
+    }
+  } else if (tc.expectBindingKind === 'lazy') {
+    const hasLazy = (report.trace || []).some(
+      (step) => Array.isArray(step.bindings) && step.bindings.some((b) => b.lazy === true)
+    );
+    if (!hasLazy) {
+      return { pass: false, reason: "未检测到惰性捕获 'x" };
+    }
+  }
+
+  if (typeof tc.expectMinSteps === 'number' && tc.expectMinSteps > 0) {
+    const totalSteps = Number(report.stats?.total_steps ?? (report.trace?.length || 0));
+    if (totalSteps < tc.expectMinSteps) {
+      return {
+        pass: false,
+        reason: `期望至少 ${tc.expectMinSteps} 步规约，实际仅 ${totalSteps} 步`,
+      };
+    }
+  }
+
+  return {
+    pass: true,
+    reason: `收敛为 ${actualVal}${actualType ? ` : ${actualType}` : ''}`,
+  };
+}
+
+function runCompilation() {
+  stopPlayback();
+
+  if (state.wasmStatus !== 'ready' || !state.wasm) {
+    state.report = null;
     state.selection = null;
+    state.testResults = [];
+    state.campaignRunSummary = null;
+    renderAll();
+    return;
+  }
+
+  if (state.mode === 'campaign') {
+    runCampaignTests();
+    return;
+  }
+
+  // Sandbox Mode: run single target expression
+  const rulesSrc = dom.rulesInput.value;
+  const exprSrc = dom.exprInput.value;
+  const maxStepsRaw = parseInt(dom.maxStepsInput.value, 10);
+  const maxSteps = Number.isFinite(maxStepsRaw) && maxStepsRaw > 0 ? maxStepsRaw : 512;
+
+  const report = invokeWasmRun(rulesSrc, exprSrc, maxSteps);
+  state.report = report;
+  state.collapsedNodes.clear();
+  state.selection = pickDefaultSelection(report);
+
+  renderAll();
+  syncActiveRuleLineScroll();
+}
+
+function runCampaignTests() {
+  const level = getCurrentLevel();
+  if (!level) return;
+
+  const rulesSrc = dom.rulesInput.value;
+  if (rulesSrc !== level.starterRules) {
+    state.save.code[level.id] = rulesSrc;
+  } else {
+    delete state.save.code[level.id];
+  }
+  persistCampaignSave();
+
+  const maxSteps = 1024;
+  const tests = Array.isArray(level.tests) ? level.tests : [];
+  let passCount = 0;
+  let totalUs = 0;
+  let firstFailIdx = -1;
+
+  const results = tests.map((tc, idx) => {
+    const report = invokeWasmRun(rulesSrc, tc.expr, maxSteps);
+    const evalRes = evaluateTestCase(report, tc);
+    totalUs += Number(report?.stats?.total_us || 0);
+    if (evalRes.pass) {
+      passCount++;
+    } else if (firstFailIdx === -1) {
+      firstFailIdx = idx;
+    }
+    return { test: tc, report, eval: evalRes };
+  });
+
+  const allPass = tests.length > 0 && passCount === tests.length;
+  const ruleCount = countReduceRules(rulesSrc);
+  const primarySteps = Number(results[0]?.report?.stats?.total_steps ?? 0);
+
+  state.testResults = results;
+  state.campaignRunSummary = {
+    allPass,
+    passCount,
+    totalCount: tests.length,
+    totalUs,
+    ruleCount,
+    primarySteps,
+  };
+
+  // Default active test case: first failing test, or test 0 if all pass
+  state.activeTestIdx = firstFailIdx !== -1 ? firstFailIdx : 0;
+  const activeEntry = results[state.activeTestIdx];
+  state.report = activeEntry ? activeEntry.report : null;
+  state.collapsedNodes.clear();
+  state.selection = pickDefaultSelection(state.report, activeEntry?.test);
+
+  if (allPass) {
+    const prev = state.save.cleared[level.id];
+    state.save.cleared[level.id] = {
+      bestRules: prev ? Math.min(prev.bestRules, ruleCount) : ruleCount,
+      bestSteps: prev ? Math.min(prev.bestSteps, primarySteps) : primarySteps,
+      totalUs: Math.round(totalUs),
+    };
+    persistCampaignSave();
   }
 
   renderAll();
   syncActiveRuleLineScroll();
+}
+
+function selectTestCase(idx) {
+  if (state.mode !== 'campaign' || !state.testResults.length) return;
+  stopPlayback();
+  const clamped = Math.max(0, Math.min(state.testResults.length - 1, idx));
+  state.activeTestIdx = clamped;
+  const entry = state.testResults[clamped];
+  state.report = entry ? entry.report : null;
+  state.collapsedNodes.clear();
+  state.selection = pickDefaultSelection(state.report, entry?.test);
+  renderAll();
+  syncActiveRuleLineScroll();
+}
+
+// ============================================================================
+// Mode Switching & Campaign Level Navigation
+// ============================================================================
+
+function syncModeChrome() {
+  const isCampaign = state.mode === 'campaign';
+
+  dom.tabCampaign.classList.toggle('active', isCampaign);
+  dom.tabCampaign.setAttribute('aria-selected', String(isCampaign));
+  dom.tabSandbox.classList.toggle('active', !isCampaign);
+  dom.tabSandbox.setAttribute('aria-selected', String(!isCampaign));
+
+  dom.campaignSubbar.hidden = !isCampaign;
+  dom.sandboxSubbar.hidden = isCampaign;
+  dom.missionCard.hidden = !isCampaign;
+  dom.exprCard.hidden = isCampaign;
+  dom.testsCard.hidden = !isCampaign;
+
+  dom.labelRunBtn.textContent = isCampaign ? '运行测试' : '运行编译';
+  dom.btnReset.title = isCampaign
+    ? '恢复本关初始模板代码'
+    : '恢复当前范例的默认规则与表达式';
+}
+
+function setMode(nextMode, autoRun = true) {
+  if (nextMode !== 'campaign' && nextMode !== 'sandbox') return;
+  stopPlayback();
+
+  if (state.mode === 'sandbox' && nextMode === 'campaign') {
+    state.sandboxDraft = {
+      rules: dom.rulesInput.value,
+      expr: dom.exprInput.value,
+    };
+  } else if (state.mode === 'campaign' && nextMode === 'sandbox') {
+    const level = getCurrentLevel();
+    if (level) {
+      state.save.code[level.id] = dom.rulesInput.value;
+      persistCampaignSave();
+    }
+  }
+
+  state.mode = nextMode;
+  syncModeChrome();
+
+  if (nextMode === 'campaign') {
+    loadCampaignLevel(state.levelIdx, autoRun);
+  } else {
+    if (state.sandboxDraft) {
+      dom.rulesInput.value = state.sandboxDraft.rules;
+      dom.exprInput.value = state.sandboxDraft.expr;
+      renderPresets();
+      renderSamples();
+      renderRulesEditor();
+      if (autoRun && state.wasmStatus === 'ready') {
+        runCompilation();
+      } else {
+        state.report = null;
+        state.selection = null;
+        renderAll();
+      }
+    } else {
+      selectPreset(state.presetId, autoRun);
+    }
+  }
+}
+
+function loadCampaignLevel(idx, autoRun = true) {
+  if (!CAMPAIGN_LEVELS.length) return;
+  stopPlayback();
+
+  // Persist current level code before switching if already in campaign
+  if (state.mode === 'campaign' && dom.rulesInput.value && state.testResults.length > 0) {
+    const prevLvl = getCurrentLevel();
+    if (prevLvl && prevLvl.id !== CAMPAIGN_LEVELS[idx]?.id) {
+      state.save.code[prevLvl.id] = dom.rulesInput.value;
+    }
+  }
+
+  state.mode = 'campaign';
+  state.levelIdx = Math.max(0, Math.min(CAMPAIGN_LEVELS.length - 1, idx));
+  const level = getCurrentLevel();
+  state.save.currentLevelId = level.id;
+  persistCampaignSave();
+
+  state.hintsRevealed = 0;
+  state.testResults = [];
+  state.activeTestIdx = 0;
+  state.campaignRunSummary = null;
+  state.report = null;
+  state.selection = null;
+  state.collapsedNodes.clear();
+
+  syncModeChrome();
+
+  const savedCode = state.save.code[level.id];
+  dom.rulesInput.value = typeof savedCode === 'string' ? savedCode : level.starterRules;
+  dom.rulesInput.scrollTop = 0;
+  dom.rulesInput.scrollLeft = 0;
+
+  if (autoRun && state.wasmStatus === 'ready') {
+    runCampaignTests();
+  } else {
+    renderAll();
+  }
+}
+
+function resetCurrentLevel() {
+  const level = getCurrentLevel();
+  if (!level) return;
+  stopPlayback();
+  delete state.save.code[level.id];
+  persistCampaignSave();
+  dom.rulesInput.value = level.starterRules;
+  dom.rulesInput.scrollTop = 0;
+  dom.rulesInput.scrollLeft = 0;
+  if (state.wasmStatus === 'ready') {
+    runCampaignTests();
+  } else {
+    renderAll();
+  }
+}
+
+function applyLevelSolution() {
+  const level = getCurrentLevel();
+  if (!level) return;
+  stopPlayback();
+  dom.rulesInput.value = level.solutionRules;
+  state.save.code[level.id] = level.solutionRules;
+  persistCampaignSave();
+  dom.rulesInput.scrollTop = 0;
+  dom.rulesInput.scrollLeft = 0;
+  if (state.wasmStatus === 'ready') {
+    runCampaignTests();
+  } else {
+    renderAll();
+  }
+}
+
+// ============================================================================
+// Campaign UI Rendering (Subbar, Mission Card, Testcases, Level Drawer)
+// ============================================================================
+
+function renderCampaignNav() {
+  const total = CAMPAIGN_LEVELS.length;
+  const clearedCount = getClearedCount();
+
+  dom.campaignProgressPill.textContent = `${clearedCount}/${total}`;
+  dom.campaignProgressPill.classList.toggle('is-complete', total > 0 && clearedCount === total);
+
+  dom.btnPrevLevel.disabled = state.levelIdx <= 0;
+  dom.btnNextLevel.disabled = state.levelIdx >= total - 1;
+
+  const parts = [];
+  let prevChapter = null;
+
+  CAMPAIGN_LEVELS.forEach((lvl, idx) => {
+    if (prevChapter !== null && lvl.chapter !== prevChapter) {
+      parts.push('<span class="lvl-ch-sep" aria-hidden="true"></span>');
+    }
+    prevChapter = lvl.chapter;
+
+    const isActive = state.mode === 'campaign' && idx === state.levelIdx;
+    const isCleared = Boolean(state.save.cleared[lvl.id]);
+    const cls = ['lvl-pill'];
+    if (isActive) cls.push('active');
+    if (isCleared) cls.push('is-cleared');
+
+    const tip = `${lvl.chapter} · L${lvl.id} ${lvl.title} (${lvl.en})${isCleared ? ' ✓ 已通关' : ''}`;
+    const chkHtml = isCleared ? '<span class="lvl-chk" aria-hidden="true">✓</span>' : '';
+
+    parts.push(
+      `<button type="button" class="${cls.join(' ')}" data-level-idx="${idx}" role="tab" aria-selected="${isActive}" title="${escapeHtml(tip)}">` +
+        `<span>L${lvl.id}</span>${chkHtml}` +
+      `</button>`
+    );
+  });
+
+  dom.levelStrip.innerHTML = parts.join('');
+}
+
+function renderMissionCard() {
+  if (state.mode !== 'campaign') return;
+  const level = getCurrentLevel();
+  if (!level) return;
+
+  const isCleared = Boolean(state.save.cleared[level.id]);
+  const collapsed = Boolean(state.save.collapsedTutorial);
+
+  dom.missionChapter.textContent = shortChapterTag(level.chapter);
+  dom.missionChapter.title = level.chapter || '';
+  dom.missionTitle.textContent = `L${level.id} · ${level.title}`;
+  dom.missionTitle.title = `${level.chapter} · L${level.id} ${level.title} (${level.en || ''})`;
+  dom.missionEn.textContent = level.en || '';
+
+  dom.missionClearedBadge.hidden = !isCleared;
+  dom.missionParPill.textContent = `目标 ≤${level.parRules} 规则`;
+  dom.missionParPill.title = `参考目标：≤${level.parRules} 条规则，主用例 ≤${level.parSteps} 步`;
+
+  dom.btnToggleTutorial.textContent = collapsed ? '展开教程 ▾' : '收起教程 ▴';
+  dom.btnToggleTutorial.setAttribute('aria-expanded', String(!collapsed));
+  dom.missionBody.hidden = collapsed;
+  dom.missionFooter.hidden = collapsed;
+
+  // ✨ 本关新语法 card
+  const syn = level.syntax;
+  if (syn) {
+    dom.syntaxSpotlight.hidden = false;
+    dom.syntaxSym.textContent = syn.sym || '';
+    dom.syntaxTitle.textContent = syn.title || '';
+    dom.syntaxDesc.innerHTML = formatInlineCode(syn.desc || '');
+    dom.syntaxExIn.textContent = syn.exampleIn || '';
+    dom.syntaxExOut.textContent = syn.exampleOut || '';
+    if (syn.note) {
+      dom.syntaxNote.hidden = false;
+      dom.syntaxNote.innerHTML = `💡 ${formatInlineCode(syn.note)}`;
+    } else {
+      dom.syntaxNote.hidden = true;
+      dom.syntaxNote.innerHTML = '';
+    }
+  } else {
+    dom.syntaxSpotlight.hidden = true;
+  }
+
+  // Goal
+  dom.missionGoal.innerHTML = formatInlineCode(level.goal || '');
+
+  // Hints
+  const hints = Array.isArray(level.hints) ? level.hints : [];
+  const totalHints = hints.length;
+  const revealed = Math.min(state.hintsRevealed, totalHints);
+  dom.btnRevealHint.disabled = revealed >= totalHints;
+  dom.btnRevealHint.textContent =
+    revealed >= totalHints
+      ? `💡 提示已全开 (${totalHints}/${totalHints})`
+      : `💡 提示 (${revealed}/${totalHints})`;
+
+  if (revealed > 0) {
+    dom.hintList.hidden = false;
+    dom.hintList.innerHTML = hints
+      .slice(0, revealed)
+      .map((h, i) => `<div class="hint-item"><strong>提示 ${i + 1}：</strong>${formatInlineCode(h)}</div>`)
+      .join('');
+  } else {
+    dom.hintList.hidden = true;
+    dom.hintList.innerHTML = '';
+  }
+}
+
+function renderTestCasesBar() {
+  if (state.mode !== 'campaign') return;
+  const level = getCurrentLevel();
+  if (!level) return;
+
+  const tests = Array.isArray(level.tests) ? level.tests : [];
+  const results = state.testResults;
+  const summary = state.campaignRunSummary;
+
+  // Summary badge
+  dom.testsSummaryPill.classList.remove('is-all-pass', 'is-partial', 'is-fail');
+  if (summary && summary.totalCount > 0) {
+    dom.testsSummaryPill.textContent = `${summary.passCount}/${summary.totalCount} 通过`;
+    if (summary.allPass) dom.testsSummaryPill.classList.add('is-all-pass');
+    else if (summary.passCount > 0) dom.testsSummaryPill.classList.add('is-partial');
+    else dom.testsSummaryPill.classList.add('is-fail');
+  } else {
+    dom.testsSummaryPill.textContent = `0/${tests.length}`;
+  }
+
+  // Testcase chips
+  dom.testCaseStrip.innerHTML = tests
+    .map((tc, idx) => {
+      const entry = results[idx];
+      const isActive = idx === state.activeTestIdx;
+      const cls = ['tc-chip'];
+      let mark = '○';
+      let tipReason = '等待运行';
+
+      if (entry) {
+        if (entry.eval.pass) {
+          cls.push('pass');
+          mark = '✓';
+        } else {
+          cls.push('fail');
+          mark = '✗';
+        }
+        tipReason = entry.eval.reason;
+      }
+      if (isActive) cls.push('active');
+
+      const expLabel = tc.expectType ? `${tc.expectValue} : ${tc.expectType}` : tc.expectValue;
+      const tip = `用例 #${idx + 1} · ${tc.label}\n表达式: ${tc.expr}\n期望: ${expLabel}\n状态: ${tipReason}`;
+
+      return (
+        `<button type="button" class="${cls.join(' ')}" data-tc-idx="${idx}" role="tab" aria-selected="${isActive}" title="${escapeHtml(tip)}">` +
+          `<span class="tc-mark">${mark}</span>` +
+          `<span>#${idx + 1} ${escapeHtml(tc.label || '测试')}</span>` +
+        `</button>`
+      );
+    })
+    .join('');
+
+  // Active test expression pill
+  const activeTc = tests[state.activeTestIdx] || tests[0];
+  if (activeTc) {
+    dom.activeTestExpr.hidden = false;
+    dom.activeTestExpr.textContent = activeTc.expr;
+    dom.activeTestExpr.title = `当前载入 AST 剧场的测试用例：${activeTc.expr}`;
+  } else {
+    dom.activeTestExpr.hidden = true;
+  }
+
+  // Victory banner vs failure/status detail row
+  if (summary && summary.allPass) {
+    dom.testDetailRow.hidden = true;
+    dom.victoryBanner.hidden = false;
+
+    dom.victoryText.textContent =
+      `本关通过！全部 ${summary.passCount}/${summary.totalCount} 用例收敛 · 耗时 ${formatUs(summary.totalUs)}`;
+
+    if (summary.ruleCount <= level.parRules) {
+      dom.victoryParTag.hidden = false;
+      dom.victoryParTag.textContent = `★ 精简达标 (${summary.ruleCount}≤${level.parRules} 规则)`;
+    } else {
+      dom.victoryParTag.hidden = false;
+      dom.victoryParTag.textContent = `${summary.ruleCount} 规则 (目标 ≤${level.parRules})`;
+    }
+
+    const isLastLevel = state.levelIdx >= CAMPAIGN_LEVELS.length - 1;
+    dom.btnVictoryNext.textContent = isLastLevel
+      ? '🎓 恭喜毕业！去沙盒自由创造 →'
+      : '下一关 →';
+  } else {
+    dom.victoryBanner.hidden = true;
+    const activeEntry = results[state.activeTestIdx];
+    if (activeEntry) {
+      dom.testDetailRow.hidden = false;
+      dom.testDetailRow.classList.toggle('is-fail', !activeEntry.eval.pass);
+      dom.testDetailRow.classList.toggle('is-pass', activeEntry.eval.pass);
+      dom.testDetailBadge.textContent = activeEntry.eval.pass
+        ? `✓ 用例 #${state.activeTestIdx + 1} 通过`
+        : `✗ 用例 #${state.activeTestIdx + 1} 未通过`;
+      dom.testDetailReason.textContent = activeEntry.eval.reason;
+      dom.testDetailReason.title = `${activeEntry.eval.reason} (${activeEntry.test.expr})`;
+    } else {
+      dom.testDetailRow.hidden = true;
+    }
+  }
+}
+
+function openLevelDrawer() {
+  renderLevelDrawer();
+  dom.levelDrawerBackdrop.hidden = false;
+}
+
+function closeLevelDrawer() {
+  dom.levelDrawerBackdrop.hidden = true;
+}
+
+function renderLevelDrawer() {
+  const total = CAMPAIGN_LEVELS.length;
+  const clearedCount = getClearedCount();
+  dom.drawerProgressPill.textContent = `已通关 ${clearedCount} / ${total}`;
+
+  const chapters = new Map();
+  CAMPAIGN_LEVELS.forEach((lvl, idx) => {
+    const key = lvl.chapter || '关卡';
+    if (!chapters.has(key)) chapters.set(key, []);
+    chapters.get(key).push({ lvl, idx });
+  });
+
+  const blocks = [];
+  for (const [chapterName, items] of chapters.entries()) {
+    const chCleared = items.filter(({ lvl }) => Boolean(state.save.cleared[lvl.id])).length;
+    const tiles = items
+      .map(({ lvl, idx }) => {
+        const rec = state.save.cleared[lvl.id];
+        const isCurrent = state.mode === 'campaign' && idx === state.levelIdx;
+        const cls = ['drawer-level-tile'];
+        if (isCurrent) cls.push('is-current');
+        if (rec) cls.push('is-cleared');
+
+        const statusHtml = rec
+          ? `<span class="dt-chk">✓ ${rec.bestRules}规则</span>`
+          : '<span class="dt-todo">未通关</span>';
+
+        return (
+          `<button type="button" class="${cls.join(' ')}" data-drawer-level-idx="${idx}">` +
+            `<div class="drawer-tile-top">` +
+              `<span>L${String(lvl.id).padStart(2, '0')} · ${escapeHtml(lvl.en || '')}</span>` +
+              statusHtml +
+            `</div>` +
+            `<strong>${escapeHtml(lvl.title)}</strong>` +
+            `<div class="drawer-tile-syn" title="${escapeHtml(lvl.syntax?.sym || '')}">${escapeHtml(lvl.syntax?.sym || '')}</div>` +
+            `<div class="drawer-tile-meta">目标 ≤${lvl.parRules} 规则 · ${(lvl.tests || []).length} 个用例</div>` +
+          `</button>`
+        );
+      })
+      .join('');
+
+    blocks.push(
+      `<div class="drawer-chapter-block">` +
+        `<div class="drawer-chapter-heading">${escapeHtml(chapterName)}<span>${chCleared}/${items.length} 已通关</span></div>` +
+        `<div class="drawer-level-grid">${tiles}</div>` +
+      `</div>`
+    );
+  }
+
+  dom.levelDrawerBody.innerHTML = blocks.join('');
 }
 
 // ============================================================================
@@ -802,7 +1575,16 @@ function renderRulesEditor() {
   const ruleHits = state.report?.rule_hits || {};
   const errLines = getErrorLineMap();
 
-  dom.ruleStatsPill.textContent = `${lines.length} 行`;
+  if (state.mode === 'campaign') {
+    const level = getCurrentLevel();
+    dom.rulesFilename.textContent = formatLevelFilename(level);
+    const ruleCount = countReduceRules(code);
+    dom.ruleStatsPill.textContent = `${ruleCount} 规则 · ${lines.length} 行`;
+  } else {
+    const preset = getCurrentPreset();
+    dom.rulesFilename.textContent = preset.filename;
+    dom.ruleStatsPill.textContent = `${lines.length} 行`;
+  }
 
   const gutterParts = [];
   const codeParts = [];
@@ -888,7 +1670,7 @@ function renderDiagnostics() {
 }
 
 // ============================================================================
-// Presets & Samples
+// Sandbox Presets & Samples
 // ============================================================================
 
 function getCurrentPreset() {
@@ -907,6 +1689,7 @@ function renderPresets() {
 }
 
 function renderSamples() {
+  if (state.mode !== 'sandbox') return;
   const preset = getCurrentPreset();
   const currExpr = dom.exprInput.value.trim();
   dom.rulesFilename.textContent = preset.filename;
@@ -924,8 +1707,11 @@ function selectPreset(presetId, autoRun = true) {
   stopPlayback();
   const preset = PRESETS.find((p) => p.id === presetId) || PRESETS[0];
   state.presetId = preset.id;
+  state.sandboxDraft = { rules: preset.rules, expr: preset.defaultExpr };
   dom.rulesInput.value = preset.rules;
   dom.exprInput.value = preset.defaultExpr;
+  dom.rulesInput.scrollTop = 0;
+  dom.rulesInput.scrollLeft = 0;
   renderPresets();
   renderSamples();
   renderRulesEditor();
@@ -1067,7 +1853,7 @@ function renderMicroscope() {
 
   if (!report || !sel) {
     dom.microscopeBar.innerHTML =
-      '<div class="micro-empty">点击「运行编译」或在时间轴中选中任意步骤，实时透视规则命中、where 守卫与绑定环境。</div>';
+      '<div class="micro-empty">点击「运行测试 / 运行编译」或在时间轴中选中任意步骤，实时透视规则命中、where 守卫与绑定环境。</div>';
     return;
   }
 
@@ -1278,14 +2064,12 @@ function computeExactDiffHtml(beforeStr, afterStr, matchedSub, replacementSub) {
     };
   }
 
-  // Longest common prefix
   let prefix = 0;
   const minLen = Math.min(b.length, a.length);
   while (prefix < minLen && b[prefix] === a[prefix]) {
     prefix++;
   }
 
-  // Longest common suffix (without overlapping prefix)
   let suffix = 0;
   while (
     suffix < b.length - prefix &&
@@ -1300,7 +2084,6 @@ function computeExactDiffHtml(beforeStr, afterStr, matchedSub, replacementSub) {
   let aMidStart = prefix;
   let aMidEnd = a.length - suffix;
 
-  // Prefer expanding to full matchedSub / replacementSub if it encloses the changed core cleanly
   if (matchedSub && bMidEnd - bMidStart < matchedSub.length) {
     const idx = b.indexOf(matchedSub, Math.max(0, bMidStart - matchedSub.length));
     if (idx !== -1 && idx <= bMidStart && idx + matchedSub.length >= bMidEnd) {
@@ -1339,13 +2122,11 @@ function renderStage() {
   const report = state.report;
   const sel = state.selection;
 
-  // Toggle AST-only toolbar controls visibility
   const isAstView = state.viewMode === 'ast';
   const isStepMode = sel?.kind === 'step';
   dom.astLayoutSwitch.style.display = isAstView && isStepMode ? 'inline-flex' : 'none';
   dom.astFoldActions.style.display = isAstView && Boolean(report) ? 'inline-flex' : 'none';
 
-  // Update active buttons in switches
   document.querySelectorAll('.view-btn').forEach((btn) => {
     const active = btn.dataset.view === state.viewMode;
     btn.classList.toggle('active', active);
@@ -1363,7 +2144,7 @@ function renderStage() {
     dom.stageViewport.innerHTML =
       `<div class="stage-empty-card is-warn">` +
         `<div class="empty-title">⚙ Rust/WASM 内核尚未构建</div>` +
-        `<div class="empty-desc">Playground 前端与语法工作室已完全就绪，但当前目录尚未检测到 <code>web/playground/pkg/reduce_wasm.js</code>。请在项目根目录执行以下一键脚本编译 WASM 内核，然后点击下方「重新检测 WASM」即可立即激活实时编译与 AST 演化剧场：</div>` +
+        `<div class="empty-desc">Playground 前端与闯关教程已完全就绪，但当前目录尚未检测到 <code>web/playground/pkg/reduce_wasm.js</code>。请在项目根目录执行以下一键脚本编译 WASM 内核，然后点击下方「重新检测 WASM」即可立即激活实时编译与 AST 演化剧场：</div>` +
         `<div class="cmd-box"><code>.\\scripts\\build-wasm.ps1</code><button type="button" class="tiny-btn" id="btnCopyBuildCmd">复制命令</button></div>` +
         (state.wasmError ? `<div class="empty-desc" style="font-family:var(--mono);font-size:11px;color:var(--text-faint);">详细诊断: ${escapeHtml(state.wasmError)}</div>` : '') +
         `<div class="empty-actions"><button type="button" class="btn btn-primary" id="btnStageRetryWasm">↻ 重新检测 WASM</button></div>` +
@@ -1376,17 +2157,17 @@ function renderStage() {
     dom.stageFocusBadge.textContent = '初始化中';
     dom.stageStepCaption.textContent = '正在加载 Rust/WASM 编译器模块…';
     dom.stageViewport.innerHTML =
-      `<div class="stage-empty-card"><div class="empty-title">正在连接 Rust/WASM 编译内核…</div><div class="empty-desc">加载完成后将自动执行当前范例并呈现完整 AST 演化轨迹。</div></div>`;
+      `<div class="stage-empty-card"><div class="empty-title">正在连接 Rust/WASM 编译内核…</div><div class="empty-desc">加载完成后将自动运行当前关卡测试并呈现完整 AST 演化轨迹。</div></div>`;
     return;
   }
 
-  // 2. Compile error with no AST/Trace
+  // 2. Empty or Compile error with no AST/Trace
   if (!report) {
     dom.stageFocusBadge.className = 'pass-badge pass-neutral';
     dom.stageFocusBadge.textContent = '就绪';
     dom.stageStepCaption.textContent = '按 Ctrl+Enter 运行编译';
     dom.stageViewport.innerHTML =
-      `<div class="stage-empty-card"><div class="empty-title">等待运行 REDUCE 编译器</div><div class="empty-desc">编辑左侧规则与目标表达式，点击右上角「运行编译」或按 <code>Ctrl+Enter</code>。</div></div>`;
+      `<div class="stage-empty-card"><div class="empty-title">等待运行 REDUCE 编译器</div><div class="empty-desc">编辑左侧规则后，点击右上角「${state.mode === 'campaign' ? '运行测试' : '运行编译'}」或按 <code>Ctrl+Enter</code>。</div></div>`;
     return;
   }
 
@@ -1407,7 +2188,7 @@ function renderStage() {
     dom.stageViewport.innerHTML =
       `<div class="stage-empty-card is-error">` +
         `<div class="empty-title">✕ 编译流程因错误中断</div>` +
-        `<div class="empty-desc">请根据以下诊断信息修正左侧规则或目标表达式后重新运行：</div>` +
+        `<div class="empty-desc">请根据以下诊断信息修正左侧规则后重新运行：</div>` +
         `<div style="display:flex;flex-direction:column;gap:6px;font-family:var(--mono);font-size:12px;">${errList}</div>` +
       `</div>`;
     return;
@@ -1420,9 +2201,14 @@ function renderStage() {
     const total = report.trace.length;
     const pCls = passClass(ev.pass);
 
+    const activeTc =
+      state.mode === 'campaign' ? state.testResults[state.activeTestIdx]?.test : null;
+    const tcSuffix = activeTc ? ` · #${state.activeTestIdx + 1} ${activeTc.label}` : '';
     dom.stageFocusBadge.className = `pass-badge pass-${pCls}`;
     dom.stageFocusBadge.textContent = formatPassLabel(ev.pass);
-    dom.stageStepCaption.textContent = `Step ${ev.step ?? sel.index + 1} / ${total} · 规则 ${ev.rule_name || 'rule'} (L${ev.rule_line || '?'})`;
+    const caption = `Step ${ev.step ?? sel.index + 1}/${total} · ${ev.rule_name || 'rule'} (L${ev.rule_line || '?'})${tcSuffix}`;
+    dom.stageStepCaption.textContent = caption;
+    dom.stageStepCaption.title = caption;
 
     if (state.viewMode === 'ast') {
       const layout = state.astLayout;
@@ -1514,9 +2300,14 @@ function renderStage() {
 
   // 5. Final Lowered IR / VM selection
   if (sel?.kind === 'final') {
+    const activeTc =
+      state.mode === 'campaign' ? state.testResults[state.activeTestIdx]?.test : null;
+    const tcSuffix = activeTc ? ` · #${state.activeTestIdx + 1} ${activeTc.label}` : '';
     dom.stageFocusBadge.className = 'pass-badge pass-vm';
     dom.stageFocusBadge.textContent = 'Final Lowered IR';
-    dom.stageStepCaption.textContent = `总步数 ${report.stats?.total_steps ?? 0} · Arena ${report.stats?.arena_nodes ?? 0} 节点`;
+    const caption = `总步数 ${report.stats?.total_steps ?? 0} · Arena ${report.stats?.arena_nodes ?? 0} 节点${tcSuffix}`;
+    dom.stageStepCaption.textContent = caption;
+    dom.stageStepCaption.title = caption;
 
     if (state.viewMode === 'ast') {
       dom.stageViewport.innerHTML =
@@ -1577,7 +2368,6 @@ function renderTimeline() {
   dom.btnPlayBottom.disabled = !hasSteps;
   dom.btnPlayTop.disabled = !hasSteps;
 
-  // Update play/pause button state
   dom.btnPlayTop.classList.toggle('is-playing', state.playing);
   dom.labelPlayTop.textContent = state.playing ? '暂停演进' : '演进播放';
   dom.btnPlayBottom.classList.toggle('is-playing', state.playing);
@@ -1628,7 +2418,6 @@ function renderTimeline() {
 
   dom.timelineTrack.innerHTML = parts.join('');
 
-  // Smoothly keep active step chip visible
   const activeChip = dom.timelineTrack.querySelector('.step-chip.active');
   if (activeChip && typeof activeChip.scrollIntoView === 'function') {
     activeChip.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -1693,7 +2482,6 @@ function startPlayback() {
   const trace = state.report?.trace || [];
   if (!trace.length) return;
 
-  // Restart from step 0 if already at final or last step
   if (
     !state.selection ||
     state.selection.kind !== 'step' ||
@@ -1733,11 +2521,15 @@ function togglePlayback() {
 // ============================================================================
 
 function renderAll() {
+  syncModeChrome();
+  renderCampaignNav();
   renderWasmStatus();
+  renderMissionCard();
   renderRulesEditor();
   renderDiagnostics();
   renderSamples();
   renderPipelineAndVm();
+  renderTestCasesBar();
   renderMicroscope();
   renderStage();
   renderTimeline();
@@ -1752,11 +2544,107 @@ function insertAtCursor(textarea, snippet) {
   textarea.selectionStart = nextPos;
   textarea.selectionEnd = nextPos;
   textarea.focus();
+  onRulesCodeEdited();
+}
+
+function onRulesCodeEdited() {
+  if (state.mode === 'campaign') {
+    const level = getCurrentLevel();
+    if (level) {
+      if (dom.rulesInput.value !== level.starterRules) {
+        state.save.code[level.id] = dom.rulesInput.value;
+      } else {
+        delete state.save.code[level.id];
+      }
+      persistCampaignSave();
+    }
+  } else {
+    state.sandboxDraft = {
+      rules: dom.rulesInput.value,
+      expr: dom.exprInput.value,
+    };
+  }
   renderRulesEditor();
 }
 
 function wireEvents() {
-  // Preset switching
+  // Mode tabs
+  dom.tabCampaign.addEventListener('click', () => {
+    if (state.mode !== 'campaign') setMode('campaign', true);
+  });
+  dom.tabSandbox.addEventListener('click', () => {
+    if (state.mode !== 'sandbox') setMode('sandbox', true);
+  });
+
+  // Campaign navigation subbar
+  dom.btnPrevLevel.addEventListener('click', () => {
+    if (state.levelIdx > 0) loadCampaignLevel(state.levelIdx - 1, true);
+  });
+  dom.btnNextLevel.addEventListener('click', () => {
+    if (state.levelIdx < CAMPAIGN_LEVELS.length - 1) loadCampaignLevel(state.levelIdx + 1, true);
+  });
+  dom.levelStrip.addEventListener('click', (e) => {
+    const pill = e.target.closest('.lvl-pill[data-level-idx]');
+    if (!pill) return;
+    const idx = Number(pill.dataset.levelIdx);
+    if (Number.isFinite(idx)) loadCampaignLevel(idx, true);
+  });
+  dom.btnOpenLevelDrawer.addEventListener('click', () => openLevelDrawer());
+
+  // Level Directory Drawer modal
+  dom.btnCloseLevelDrawer.addEventListener('click', () => closeLevelDrawer());
+  dom.levelDrawerBackdrop.addEventListener('click', (e) => {
+    if (e.target === dom.levelDrawerBackdrop) closeLevelDrawer();
+  });
+  dom.levelDrawerBody.addEventListener('click', (e) => {
+    const tile = e.target.closest('[data-drawer-level-idx]');
+    if (!tile) return;
+    const idx = Number(tile.dataset.drawerLevelIdx);
+    closeLevelDrawer();
+    if (Number.isFinite(idx)) {
+      if (state.mode !== 'campaign') {
+        state.levelIdx = idx;
+        setMode('campaign', true);
+      } else {
+        loadCampaignLevel(idx, true);
+      }
+    }
+  });
+
+  // Mission Card controls
+  dom.btnToggleTutorial.addEventListener('click', () => {
+    state.save.collapsedTutorial = !state.save.collapsedTutorial;
+    persistCampaignSave();
+    renderMissionCard();
+  });
+  dom.btnRevealHint.addEventListener('click', () => {
+    const level = getCurrentLevel();
+    const total = Array.isArray(level?.hints) ? level.hints.length : 0;
+    if (state.hintsRevealed < total) {
+      state.hintsRevealed++;
+      renderMissionCard();
+      dom.missionBody.scrollTop = dom.missionBody.scrollHeight;
+    }
+  });
+  dom.btnResetLevel.addEventListener('click', () => resetCurrentLevel());
+  dom.btnShowSolution.addEventListener('click', () => applyLevelSolution());
+
+  // Campaign Testcase strip & Victory Next button
+  dom.testCaseStrip.addEventListener('click', (e) => {
+    const chip = e.target.closest('.tc-chip[data-tc-idx]');
+    if (!chip) return;
+    const idx = Number(chip.dataset.tcIdx);
+    if (Number.isFinite(idx)) selectTestCase(idx);
+  });
+  dom.btnVictoryNext.addEventListener('click', () => {
+    if (state.levelIdx < CAMPAIGN_LEVELS.length - 1) {
+      loadCampaignLevel(state.levelIdx + 1, true);
+    } else {
+      setMode('sandbox', true);
+    }
+  });
+
+  // Sandbox preset switching
   dom.presetStrip.addEventListener('click', (e) => {
     const btn = e.target.closest('.preset-btn');
     if (!btn) return;
@@ -1766,7 +2654,10 @@ function wireEvents() {
   // Top actions
   dom.btnRun.addEventListener('click', () => runCompilation());
   dom.btnPlayTop.addEventListener('click', () => togglePlayback());
-  dom.btnReset.addEventListener('click', () => selectPreset(state.presetId, true));
+  dom.btnReset.addEventListener('click', () => {
+    if (state.mode === 'campaign') resetCurrentLevel();
+    else selectPreset(state.presetId, true);
+  });
   dom.btnRetryWasm.addEventListener('click', async () => {
     const ok = await loadWasmModule(true);
     if (ok) runCompilation();
@@ -1774,12 +2665,8 @@ function wireEvents() {
   });
 
   // Rules editor input, scroll, Tab, Ctrl+Enter
-  dom.rulesInput.addEventListener('input', () => {
-    renderRulesEditor();
-  });
-  dom.rulesInput.addEventListener('scroll', () => {
-    syncEditorScroll();
-  });
+  dom.rulesInput.addEventListener('input', () => onRulesCodeEdited());
+  dom.rulesInput.addEventListener('scroll', () => syncEditorScroll());
   dom.rulesInput.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
       e.preventDefault();
@@ -1815,8 +2702,12 @@ function wireEvents() {
     insertAtCursor(dom.rulesInput, btn.dataset.insert || '');
   });
 
-  // Target expression input & sample chips
+  // Target expression input & sample chips (Sandbox)
   dom.exprInput.addEventListener('input', () => {
+    state.sandboxDraft = {
+      rules: dom.rulesInput.value,
+      expr: dom.exprInput.value,
+    };
     renderSamples();
   });
   dom.exprInput.addEventListener('keydown', (e) => {
@@ -1829,6 +2720,10 @@ function wireEvents() {
     const btn = e.target.closest('.sample-chip');
     if (!btn) return;
     dom.exprInput.value = btn.dataset.sample || '';
+    state.sandboxDraft = {
+      rules: dom.rulesInput.value,
+      expr: dom.exprInput.value,
+    };
     renderSamples();
     if (state.wasmStatus === 'ready') runCompilation();
   });
@@ -1922,7 +2817,7 @@ function wireEvents() {
     if (ln > 0) scrollRulesToLine(ln);
   });
 
-  // Stage Viewport delegated clicks (AST node collapse/expand, retry WASM, copy build cmd)
+  // Stage Viewport delegated clicks
   dom.stageViewport.addEventListener('click', async (e) => {
     const toggleBtn = e.target.closest('[data-toggle-node]');
     if (toggleBtn) {
@@ -2007,13 +2902,19 @@ function wireEvents() {
     selectStep(Number(stepChip.dataset.stepIdx));
   });
 
-  // Global keyboard shortcuts (Ctrl+Enter, ArrowLeft/Right, Space when not typing)
+  // Global keyboard shortcuts (Escape, Ctrl+Enter, ArrowLeft/Right, Space)
   document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !dom.levelDrawerBackdrop.hidden) {
+      e.preventDefault();
+      closeLevelDrawer();
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
       e.preventDefault();
       runCompilation();
       return;
     }
+    if (!dom.levelDrawerBackdrop.hidden) return;
     const tag = (e.target && e.target.tagName) || '';
     if (tag === 'TEXTAREA' || tag === 'INPUT') return;
 
@@ -2038,7 +2939,9 @@ function wireEvents() {
 
 async function bootstrap() {
   wireEvents();
-  selectPreset(PRESETS[0].id, false);
+  renderPresets();
+  // Default mode on page load: Campaign Mode (🎯 闯关教程)
+  loadCampaignLevel(state.levelIdx, false);
 
   const loaded = await loadWasmModule(false);
   if (loaded) {
