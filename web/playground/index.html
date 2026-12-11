@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>REDUCE · 归式 — Rust/WASM 编译器 AST 演化剧场</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2310141f' stroke='%23f5b041' stroke-width='2'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='%23f5b041' font-family='Consolas,monospace' font-weight='800' font-size='14'%3ER%E2%86%A6%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div class="app">
+    <!-- ===== Top Navigation & Preset Bar ===== -->
+    <header class="topbar">
+      <div class="topbar-main">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">R↦</div>
+          <div class="brand-title">
+            <strong>REDUCE · 归式</strong>
+            <span>Compiler Edition · Rust/WASM</span>
+          </div>
+        </div>
+
+        <div class="topbar-status">
+          <div id="wasmPill" class="wasm-pill is-loading" title="Rust/WASM 内核状态">
+            <span class="status-dot"></span>
+            <span id="wasmStatusText" class="wasm-status-text">正在初始化 Rust/WASM 内核…</span>
+            <span id="wasmTiming" class="wasm-timing" hidden></span>
+            <button id="btnRetryWasm" class="pill-retry-btn" type="button" title="重新检测并加载 WASM" hidden>↻</button>
+          </div>
+        </div>
+
+        <div class="topbar-actions">
+          <button id="btnRun" class="btn btn-primary" type="button" title="运行 REDUCE 编译器管道 (Ctrl+Enter)">
+            <svg class="ico" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2.8v10.4L13 8 4 2.8z"/></svg>
+            <span>运行编译</span>
+            <kbd>Ctrl+↵</kbd>
+          </button>
+          <button id="btnPlayTop" class="btn btn-cyan" type="button" title="播放/暂停 AST 演进动画 (Space)">
+            <svg id="icoPlayTop" class="ico" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M3.5 2.5v11l5-5.5-5-5.5zm6.5 0v11h2.5v-11H10z"/></svg>
+            <span id="labelPlayTop">演进播放</span>
+          </button>
+          <button id="btnReset" class="btn btn-ghost" type="button" title="恢复当前范例的默认规则与表达式">
+            <span>↺ 重置</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="topbar-presets">
+        <div class="preset-group">
+          <span class="strip-kicker">EXAMPLES</span>
+          <div id="presetStrip" class="preset-strip" role="tablist" aria-label="内置范例"></div>
+        </div>
+        <div id="arenaMeta" class="arena-meta" aria-live="polite">
+          <span class="meta-chip" id="metaSteps">步骤 <strong>—</strong></span>
+          <span class="meta-chip" id="metaNodes">Arena <strong>—</strong></span>
+          <span class="meta-chip" id="metaTotalTime">耗时 <strong>—</strong></span>
+        </div>
+      </div>
+    </header>
+
+    <!-- ===== Main Split Workspace ===== -->
+    <main class="workspace">
+      <!-- ===== Left Pane: Code Studio ===== -->
+      <section class="pane-left" aria-label="代码工作台">
+        <!-- Rules Editor -->
+        <div class="card editor-card">
+          <div class="card-header">
+            <div class="card-title-group">
+              <span class="card-kicker">RULES</span>
+              <strong id="rulesFilename">01_overloaded_add.rd</strong>
+            </div>
+            <span id="ruleStatsPill" class="mini-pill">0 行</span>
+          </div>
+
+          <div class="editor-snippets-row">
+            <span class="samples-label">快捷插入</span>
+            <div class="snippet-chips" id="snippetChips" aria-label="快捷插入语法片段">
+              <button type="button" class="snip-btn" data-insert="@syntax(prec=40, assoc=left)&#10;" title="插入 @syntax 阶段">@syntax</button>
+              <button type="button" class="snip-btn" data-insert="@desugar&#10;" title="插入 @desugar 阶段">@desugar</button>
+              <button type="button" class="snip-btn" data-insert="@lower&#10;" title="插入 @lower 阶段">@lower</button>
+              <button type="button" class="snip-btn" data-insert="where " title="插入 where 守卫">where</button>
+              <button type="button" class="snip-btn" data-insert="'x" title="插入惰性捕获 'x">'lazy</button>
+              <button type="button" class="snip-btn" data-insert="*1(xs)" title="插入变参收集 *1(xs)">*1()</button>
+              <button type="button" class="snip-btn" data-insert="$t0" title="插入注入绑定 $t0">$t0</button>
+            </div>
+          </div>
+
+          <div class="editor-body">
+            <div id="rulesGutter" class="gutter" aria-hidden="true"></div>
+            <div class="code-layer-wrap">
+              <pre id="rulesHighlight" class="code-highlight" aria-hidden="true"></pre>
+              <textarea
+                id="rulesInput"
+                class="code-input"
+                spellcheck="false"
+                autocomplete="off"
+                autocorrect="off"
+                autocapitalize="off"
+                aria-label="REDUCE 规则源码编辑器"
+              ></textarea>
+            </div>
+          </div>
+
+          <div id="diagBanner" class="diag-banner" role="alert" hidden></div>
+        </div>
+
+        <!-- Target Expression Editor -->
+        <div class="card expr-card">
+          <div class="card-header">
+            <div class="card-title-group">
+              <span class="card-kicker cyan">EXPR</span>
+              <strong>目标表达式</strong>
+              <span class="card-sub" id="presetDesc"></span>
+            </div>
+            <label class="max-steps-wrap" title="单次编译允许的最大规约步数">
+              <span>步数上限</span>
+              <input id="maxStepsInput" type="number" min="16" max="10000" step="32" value="512" />
+            </label>
+          </div>
+
+          <div class="expr-samples-row">
+            <span class="samples-label">快速样例</span>
+            <div id="sampleChips" class="sample-chips"></div>
+          </div>
+
+          <div class="expr-input-wrap">
+            <textarea
+              id="exprInput"
+              class="expr-input"
+              rows="2"
+              spellcheck="false"
+              autocomplete="off"
+              autocorrect="off"
+              autocapitalize="off"
+              placeholder="输入待编译规约的表达式，按 Ctrl+Enter 运行…"
+              aria-label="目标表达式输入框"
+            ></textarea>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== Right Pane: AST Evolution Theatre ===== -->
+      <section class="pane-right" aria-label="AST 演化剧场">
+        <!-- Pass Pipeline Bar + IR VM Result Banner -->
+        <div class="card pipeline-card">
+          <div class="pipeline-left">
+            <span class="strip-kicker">PASS PIPELINE</span>
+            <div id="pipelineStages" class="pipeline-stages" role="tablist" aria-label="编译阶段管道"></div>
+          </div>
+
+          <div id="vmResultBanner" class="vm-banner is-idle" aria-live="polite">
+            <div class="vm-banner-top">
+              <span class="vm-kicker">IR VM RESULT</span>
+              <span id="vmStatusTag" class="vm-status-tag">待运行</span>
+            </div>
+            <div class="vm-banner-val">
+              <code id="vmValueText">—</code>
+              <span id="vmTypeTag" class="type-pill" hidden></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Interactive AST Tree & Diff Stage -->
+        <div class="card stage-card">
+          <div class="stage-header">
+            <div class="stage-title-group">
+              <span id="stageFocusBadge" class="pass-badge pass-neutral">AST 剧场</span>
+              <span id="stageStepCaption" class="stage-caption">等待编译输出…</span>
+            </div>
+
+            <div class="stage-controls">
+              <div id="astLayoutSwitch" class="mini-seg" role="group" aria-label="AST 树视图模式">
+                <button type="button" class="mini-seg-btn active" data-ast-layout="dual" title="并排对比规约前与规约后 AST">双树</button>
+                <button type="button" class="mini-seg-btn" data-ast-layout="after" title="仅显示规约后 AST">规约后</button>
+                <button type="button" class="mini-seg-btn" data-ast-layout="before" title="仅显示规约前 AST">规约前</button>
+              </div>
+              <div id="astFoldActions" class="fold-actions">
+                <button id="btnExpandAll" type="button" class="tiny-btn" title="展开全部 AST 节点">展开</button>
+                <button id="btnCollapseAll" type="button" class="tiny-btn" title="折叠深层 AST 节点">折叠</button>
+              </div>
+              <div class="view-switch" role="tablist" aria-label="主视图切换">
+                <button type="button" class="view-btn active" data-view="ast" role="tab" aria-selected="true">交互 AST 树</button>
+                <button type="button" class="view-btn" data-view="diff" role="tab" aria-selected="false">前后文本 Diff</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Microscope Bar -->
+          <div id="microscopeBar" class="microscope-bar">
+            <div class="micro-empty">点击下方时间轴步骤或运行编译，查看命中规则、where 守卫与变量绑定显微镜。</div>
+          </div>
+
+          <!-- Stage Viewport -->
+          <div id="stageViewport" class="stage-viewport"></div>
+        </div>
+
+        <!-- Clickable Step Timeline -->
+        <div class="card timeline-card">
+          <div class="timeline-header">
+            <div class="scrubber-controls">
+              <button id="btnFirst" type="button" class="scrub-btn" title="跳到第一步">⏮</button>
+              <button id="btnPrev" type="button" class="scrub-btn" title="上一步 (←)">‹</button>
+              <button id="btnPlayBottom" type="button" class="scrub-btn scrub-play" title="播放 / 暂停 (Space)">▶</button>
+              <button id="btnNext" type="button" class="scrub-btn" title="下一步 (→)">›</button>
+              <button id="btnLast" type="button" class="scrub-btn" title="跳到最终结果">⏭</button>
+
+              <div class="speed-switch" role="group" aria-label="回放速度">
+                <button type="button" class="speed-btn" data-speed="1400">0.5×</button>
+                <button type="button" class="speed-btn active" data-speed="750">1×</button>
+                <button type="button" class="speed-btn" data-speed="320">2×</button>
+              </div>
+            </div>
+
+            <div class="timeline-info">
+              <div class="pass-legend">
+                <span class="leg-item leg-syntax"><i class="leg-dot"></i>@syntax</span>
+                <span class="leg-item leg-desugar"><i class="leg-dot"></i>@desugar</span>
+                <span class="leg-item leg-lower"><i class="leg-dot"></i>@lower</span>
+              </div>
+              <span id="stepCounter" class="step-counter">步数 <strong>0 / 0</strong></span>
+            </div>
+          </div>
+
+          <div id="timelineTrack" class="timeline-track" role="listbox" aria-label="规约步骤时间轴">
+            <div class="timeline-empty">尚无规约 Trace 记录</div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

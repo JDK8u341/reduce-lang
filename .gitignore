@@ -1,0 +1,19 @@
+# Rust / Cargo build outputs
+/target/
+target/
+**/*.rs.bk
+*.pdb
+
+# Node / Web artifacts
+node_modules/
+web/playground/pkg/.gitignore
+
+# Editor & OS junk
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+*.log
